@@ -36,7 +36,7 @@ if output_file.exists():
 
 else:
     max_tries=3
-    for attempt in range(1, max_tries): 
+    for attempt in range(1, max_tries+1): 
         try:
             response=requests.get(
                 end_point,
