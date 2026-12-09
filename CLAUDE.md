@@ -35,4 +35,7 @@ Run scripts from the repo root: `fetch-season.py` and `prepare_games.py` use pat
 
 ## Conventions
 
-Commit messages in Milestone 2 follow `Roadmap:<summary> Milestone:<n>`.
+Commit tags feed the portfolio roadmap ("Progress so far"):
+- Major commits (a new capability, dataset, model or result): `Roadmap: <summary> Milestone: <n>`.
+- Small commits (fixes, cleanup, docs, refactors): no `Roadmap:` line; add only `Milestone: <n>` if it is milestone work.
+- Never write `Milestone: <n> finished` unless Tina says the milestone is finished.

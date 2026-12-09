@@ -23,6 +23,7 @@ for file in sorted(Path("data/raw/games").glob("*/page_*.json")):
             game["retrieved_at"]=snapshot["retrieved_at"]
         all_games.extend(page_games)
 
+# json_normalize flattens nested objects, so "home_team" becomes columns like "home_team.full_name".
 df=pd.json_normalize(all_games)
 
 # --- Inspection (uncomment to rerun) ---
@@ -37,6 +38,7 @@ df=pd.json_normalize(all_games)
 # reg_2025=df[(df["season"]==2025) & (df["postseason"]==False)]
 # counts = reg_2025["home_team.full_name"].value_counts() + reg_2025["visitor_team.full_name"].value_counts()
 # print(counts.sort_values())
+
 
 # NBA Cup stages
 # print(df["ist_stage"].value_counts(dropna=False))
@@ -53,7 +55,7 @@ df=pd.json_normalize(all_games)
 
 
 # --- Fix: add a game_type column ---
-# Planned values: "regular", "playoff", "playin", and the NBA Cup final.
+# Planned values: "regular", "playoff", "playin", and the "nba_cup_final".
 
 # Step 1: default every game to "regular".
 df["game_type"]="regular"
@@ -79,9 +81,106 @@ with playins_2018_2025_file.open(encoding="utf-8") as f:
 
 # --- Checks ---
 # Games per type (expected: 37 play-ins)
+# print(df["game_type"].value_counts())
+
+# Play-in games per team in 2025
+# playins_2025=df[(df["season"]==2025) & (df["game_type"]=="playin")]
+# playin_counts = playins_2025["home_team.full_name"].value_counts().add(playins_2025["visitor_team.full_name"].value_counts(), fill_value=0).astype(int)
+# print(playin_counts.sort_values())
+
+# Regular-season games per team in 2025
+# reg_2025=df[(df["season"]==2025) & (df["game_type"]=="regular")]
+# counts = reg_2025["home_team.full_name"].value_counts() + reg_2025["visitor_team.full_name"].value_counts()
+# print(counts.sort_values())
+
+# Teams whose regular-season count is not 82, for every season (82 = a full season)
+# regs=df[(df["season"].isin(list(range(2018,2026)))) & (df["game_type"]=="regular")]
+# home = regs[["season","home_team.full_name"]].value_counts() 
+# away=regs[["season", "visitor_team.full_name"]].value_counts()
+# home=home.rename_axis(["season","team"])
+# away=away.rename_axis(["season","team"])
+# counts=home.add(away,fill_value=0).astype(int)
+# print(counts[counts!=82].sort_values().unstack("season").fillna("-"))
+
+# Result:
+# - 2018, 2021, 2022: every team has 82.
+# - 2019: fewer games, because COVID cut the season short.
+# - 2020: every team has 72, the length the league scheduled.
+# - 2023, 2024, 2025: two teams each season have 83, because the NBA Cup Final
+#   is still labeled as a regular-season game.
+
+
+# --- Fix: label the NBA Cup Final ---
+# ist_stage == "Championship" only marks the 2025 final:
+# print(df.loc[df["ist_stage"]=="Championship",["season","id","ist_stage"]])
+# So the 2023 and 2024 finals are found by hand (the two teams with 83 games),
+# and 2025 onward is found through ist_stage.
+
+# Step 1: find the 2023 and 2024 finals by their teams and month.
+# 2023: Lakers vs Pacers. 2024: Bucks vs Thunder.
+# nba_cup_final_2023_teams=["Los Angeles Lakers","Indiana Pacers"]
+# nba_cup_final_2023=df.loc[(df["season"]==2023) & (df["date"].str[5:7] == "12") & df["home_team.full_name"].isin(nba_cup_final_2023_teams) & df["visitor_team.full_name"].isin(nba_cup_final_2023_teams), ["id", "date"]]
+# print(nba_cup_final_2023)
+# Result: id 8258317, 2023-12-09
+
+# nba_cup_final_2024_teams=["Milwaukee Bucks","Oklahoma City Thunder"]
+# nba_cup_final_2024=df.loc[(df["season"]==2024) & (df["date"].str[5:7] == "12") & df["home_team.full_name"].isin(nba_cup_final_2024_teams) & df["visitor_team.full_name"].isin(nba_cup_final_2024_teams), ["id", "date"]]
+# print(nba_cup_final_2024)
+# Result: id 17195500, 2024-12-17
+
+# Step 2: find the 2025 final through ist_stage.
+# nba_cup_final_2025=df.loc[(df["season"]==2025) & (df["ist_stage"]=="Championship"),["id","date"]]
+# print(nba_cup_final_2025)
+# Result: id 20377171, 2025-12-16
+
+# Step 3: label the three finals "nba_cup_final" by ID.
+# Note: the Cup Final IDs could later be saved to a file, like the play-in IDs.
+nba_cup_finals_2023_to_2025=[8258317,17195500,20377171]
+nba_cup_finals_mask=(df["id"].isin(nba_cup_finals_2023_to_2025))
+df.loc[nba_cup_finals_mask,"game_type"]="nba_cup_final"
+# TODO: future seasons. The ID list above only covers 2023-2025, so a 2026+ Cup Final
+# would stay "regular" unless its ID is added by hand. Also label games where
+# ist_stage == "Championship", so later finals are caught automatically
+# (as long as the API keeps filling ist_stage).
+
+# --- Checks after labeling ---
+# Games per type
 print(df["game_type"].value_counts())
 
-# TODO: games per team per season
+# Teams whose regular-season count is not 82 (the 83s should now be gone)
+regs=df[(df["season"].isin(list(range(2018,2026)))) & (df["game_type"]=="regular")]
+home = regs[["season","home_team.full_name"]].value_counts() 
+away=regs[["season", "visitor_team.full_name"]].value_counts()
+home=home.rename_axis(["season","team"])
+away=away.rename_axis(["season","team"])
+counts=home.add(away,fill_value=0).astype(int)
+print(counts[counts!=82].sort_values().unstack("season").fillna("-"))
+# Result: only 2019 and 2020 remain, both explained by their shortened seasons.
 
 
-
+# =====================================================================
+# TODO: remaining Milestone 2 work (see docs/NBA_forecast.md)
+# =====================================================================
+#
+# --- Remaining checks ---
+# [ ] Suspicious record: game id 48851 (2019-03-01, Hawks vs Bulls) is a 155-155 tie,
+#     period 8. NBA games can't end tied; this was the 4OT game the Hawks won 168-161.
+#     Decide: fix the score by hand (note the source) or exclude it (note why).
+# [ ] Missing datetime: 11 games on 2022-12-02 have no datetime, but date is always
+#     present. Use date as the main date column; accept datetime as sometimes missing.
+# [ ] Write down the checks that already pass: every game is "Final", none postponed,
+#     no zero/missing scores, 30 teams, no duplicate ids.
+#
+# --- Major tasks ---
+# [ ] Build the clean table: keep only game_type == "regular".
+# [ ] Keep and rename columns to the plan's names:
+#     id -> game_id, home_team.id -> home_team_id, visitor_team.id -> away_team_id,
+#     home_team_score -> home_score, visitor_team_score -> away_score,
+#     datetime -> game_datetime, date -> game_date, plus season, status, retrieved_at.
+# [ ] Parse game_date / game_datetime with pd.to_datetime and sort chronologically.
+# [ ] Save to data/processed/games_clean.csv (folder doesn't exist yet).
+# [ ] Season summary: per season, game count, first/last date, missing values,
+#     and exclusions (playoffs, play-ins, Cup Finals, the tie). Explain 2019 (1,059
+#     games, COVID) and 2020 (1,080, 72-game season) instead of "fixing" them.
+# [ ] Document the inclusion rule in the README: what counts as a regular-season
+#     game, and how play-ins and Cup Finals are identified.
