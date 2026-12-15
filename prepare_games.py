@@ -163,24 +163,91 @@ print(counts[counts!=82].sort_values().unstack("season").fillna("-"))
 # =====================================================================
 #
 # --- Remaining checks ---
-# [ ] Suspicious record: game id 48851 (2019-03-01, Hawks vs Bulls) is a 155-155 tie,
+# [A] Suspicious record: game id 48851 (2019-03-01, Hawks vs Bulls) is a 155-155 tie,
 #     period 8. NBA games can't end tied; this was the 4OT game the Hawks won 168-161.
-#     Decide: fix the score by hand (note the source) or exclude it (note why).
-# [ ] Missing datetime: 11 games on 2022-12-02 have no datetime, but date is always
+
+
+#    solution for A: hardcoding the total scores of the game as an exception:
+
+hawksVsbulls2018_ot4_id=48851
+df.loc[df["id"]==hawksVsbulls2018_ot4_id,"home_team_score"]=168
+df.loc[df["id"]==hawksVsbulls2018_ot4_id,"visitor_team_score"]=161
+
+#checkin aagin
+#print(df.loc[df["id"]==48851, ["id", "season", "home_team_score", "visitor_team_score", "period", "status"]])
+
+######################################################################################
+
+# [B] Missing datetime: 11 games on 2022-12-02 have no datetime, but date is always
 #     present. Use date as the main date column; accept datetime as sometimes missing.
-# [ ] Write down the checks that already pass: every game is "Final", none postponed,
-#     no zero/missing scores, 30 teams, no duplicate ids.
+
+print(df.loc[(df["season"]==2022) & df["datetime"].isna(), "id"].value_counts().sum())
+df=df.drop(columns=["datetime"])
+print("datetime" in df.columns)   # should print False
+
+# [x] Checks that already pass (raw data, all 10,231 games, seasons 2018-2025):
+#     - status: every game is "Final" (status_state "final").
+#     - postponed: none.
+#     - scores: no missing and no zero home/visitor scores.
+#     - teams: 30 distinct team ids.
+#     - ids: no duplicate game ids.
+#     - date: never missing.
+#     - ties: 2 games (both 4OT, period 8; the API has no ot4 field):
+#         48851 (2019-03-01, regular season) -> fixed in [A].
+#         61851 (2019-05-03, playoffs, Blazers vs Nuggets) -> left as is; playoff
+#         games are excluded from the clean table. Recheck if raw playoff scores
+#         are used later (milestone 8 backtests).
 #
 # --- Major tasks ---
-# [ ] Build the clean table: keep only game_type == "regular".
+# [ ] Build the clean table: keep only game_type == "regular"
+
+clean_df=df[df["game_type"]=="regular"].copy() #--> have to create a copy because later changes might gte confused with the original
+
 # [ ] Keep and rename columns to the plan's names:
 #     id -> game_id, home_team.id -> home_team_id, visitor_team.id -> away_team_id,
 #     home_team_score -> home_score, visitor_team_score -> away_score,
 #     datetime -> game_datetime, date -> game_date, plus season, status, retrieved_at.
-# [ ] Parse game_date / game_datetime with pd.to_datetime and sort chronologically.
-# [ ] Save to data/processed/games_clean.csv (folder doesn't exist yet).
+
+#     Note: datetime was dropped in [B], so there is no game_datetime column.
+
+# Select with the current (flattened) names, then rename.
+keep=["id", "season", "date", "home_team.id", "visitor_team.id",
+      "home_team_score", "visitor_team_score", "status", "retrieved_at"]
+clean_df=clean_df[keep]
+
+clean_df=clean_df.rename(columns={
+    "id": "game_id",
+    "date": "game_date",
+    "home_team.id": "home_team_id",
+    "visitor_team.id": "away_team_id",
+    "home_team_score": "home_score",
+    "visitor_team_score": "away_score",
+})
+
+# [ ] Parse game_date with pd.to_datetime and sort chronologically.
+# game_id is the second sort key, so games on the same date always come out in the same order.
+clean_df["game_date"]=pd.to_datetime(clean_df["game_date"])
+clean_df=clean_df.sort_values(["game_date", "game_id"]).reset_index(drop=True)
+
+# Checks from the plan's "Done when": unique ids, valid teams and dates,
+# no unfinished games, valid scores and a nonzero margin.
+assert clean_df["game_id"].is_unique
+assert clean_df.isna().sum().sum()==0
+assert (clean_df["status"]=="Final").all()
+assert (clean_df["home_team_id"]!=clean_df["away_team_id"]).all()
+assert (clean_df["home_score"]>0).all() and (clean_df["away_score"]>0).all()
+assert (clean_df["home_score"]!=clean_df["away_score"]).all()   # no ties
+print(clean_df.shape)
+print(clean_df.head())
+
+# [ ] Save to data/processed/games_clean.csv.
+clean_file=Path("data/processed/games_clean.csv")
+clean_file.parent.mkdir(parents=True, exist_ok=True)
+clean_df.to_csv(clean_file, index=False)
 # [ ] Season summary: per season, game count, first/last date, missing values,
 #     and exclusions (playoffs, play-ins, Cup Finals, the tie). Explain 2019 (1,059
 #     games, COVID) and 2020 (1,080, 72-game season) instead of "fixing" them.
 # [ ] Document the inclusion rule in the README: what counts as a regular-season
 #     game, and how play-ins and Cup Finals are identified.
+
+
